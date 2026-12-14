@@ -1,5 +1,5 @@
 /* ════════════════════════════════════════════════════════════════════════════
-   bridge.js — browser side of the Rayzia MCP adapter.
+   bridge.js — browser side of the P0 MCP adapter.
 
    Connects the running editor to server.mjs and forwards MCP ops to the
    engine via the existing host facade (window.__skiavgW2.host) — no engine edits.
@@ -31,9 +31,19 @@
     else if (m.type === 'bugshot-result' && waiters['bugshot']) waiters['bugshot']({ px: m.px, w: m.w, h: m.h, error: m.error });
   });
 
+  // security 2 (server.mjs): the page presents a key DERIVED from the token, never the token, and checks each op's proof
+  if (!TOKEN || !(window.crypto && crypto.subtle)) { console.error('[ai-mcp bridge] set window.__AI_MCP_TOKEN (the AI_MCP_TOKEN the server runs with) on an https or localhost page'); return; }
+  var te = new TextEncoder();
+  function hex(b) { return Array.from(new Uint8Array(b), function (x) { return x.toString(16).padStart(2, '0'); }).join(''); }
+  var KEY = crypto.subtle.digest('SHA-256', te.encode('rayzia-editor-key:' + TOKEN)).then(hex);
+  var HKEY = crypto.subtle.importKey('raw', te.encode(TOKEN), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  function proofOk(op) {
+    if (!op || typeof op.reqId !== 'string' || !(op.sv >= 2)) return Promise.resolve(false);
+    return HKEY.then(function (k) { return crypto.subtle.sign('HMAC', k, te.encode('rayzia-op:' + op.reqId)); }).then(function (s) { return hex(s) === op.proof; });
+  }
   function reply(reqId, payload) {
-    var body = JSON.stringify(Object.assign({ reqId: reqId }, payload));
-    fetch(SERVER + '/reply', { method: 'POST', headers: { 'content-type': 'application/json' }, body: body }).catch(function () {});
+    var body = JSON.stringify(Object.assign({}, payload, { reqId: reqId }));
+    KEY.then(function (k) { return fetch(SERVER + '/reply', { method: 'POST', headers: { 'content-type': 'application/json', 'x-rz-editor-key': k }, body: body }); }).catch(function () {});
   }
   var seq = 0;
   function wait(key, fire, ms) {
@@ -58,7 +68,7 @@
 
   async function handle(op) {
     var rid = op.reqId, x;
-    if (TOKEN && op.token !== TOKEN) { reply(rid, { error: 'bad token' }); return; }
+    if (!(await proofOk(op))) { reply(rid, { error: 'bad token' }); return; }
     try {
       if (op.kind === 'catalog') { x = 'r' + (++seq); reply(rid, await wait(x, function () { host.runCommand('SVL_CATALOG', { reqId: x }); })); }
       else if (op.kind === 'state') { x = 'r' + (++seq); reply(rid, await wait(x, function () { host.runCommand('SVL_STATE', { reqId: x }); })); }
@@ -86,10 +96,14 @@
     } catch (e) { reply(rid, { error: String(e && e.message || e) }); }
   }
 
-  var es = new EventSource(SERVER + '/events');
-  es.onmessage = function (e) { try { handle(JSON.parse(e.data)); } catch (x) {} };
-  es.onopen = function () { console.log('[ai-mcp bridge] connected to', SERVER, '— driving window.__skiavgW2.host'); };
-  es.onerror = function () { /* EventSource auto-reconnects */ };
-  window.__aiMcpBridge = { es: es, stop: function () { try { es.close(); } catch (e) {} window.__aiMcpBridge = null; } };
+  var es = null;
+  window.__aiMcpBridge = { es: null, stop: function () { try { es && es.close(); } catch (e) {} window.__aiMcpBridge = null; } };
+  KEY.then(function (k) {
+    if (!window.__aiMcpBridge) return;
+    es = window.__aiMcpBridge.es = new EventSource(SERVER + '/events?k=' + k);
+    es.onmessage = function (e) { try { handle(JSON.parse(e.data)); } catch (x) {} };
+    es.onopen = function () { console.log('[ai-mcp bridge] connected to', SERVER, '(driving window.__skiavgW2.host)'); };
+    es.onerror = function () { /* EventSource auto-reconnects */ };
+  });
   console.log('[ai-mcp bridge] starting → ' + SERVER);
 })();
