@@ -1,101 +1,103 @@
-# Rayzia MCP — an MCP server that drives a real SVG editor
+# ai-mcp — MCP adapter for the SVG editor (P0 spike)
 
-[![Rayzia MCP server on Glama](https://glama.ai/mcp/servers/RayziaOfficial/rayzia-mcp/badges/score.svg)](https://glama.ai/mcp/servers/RayziaOfficial/rayzia-mcp)
+> **Public standalone repo: https://github.com/RayziaOfficial/rayzia-mcp** (docs page: https://rayzia.com/mcp/).
+> When `server.mjs` / `bridge.js` / `_selftest.mjs` change here, push the same change there
+> (the public copies differ only in path comments: `…` → repo root).
 
-[Rayzia](https://rayzia.com) is a free online SVG/vector editor. This MCP server
-lets an AI agent (Claude Code, Claude Desktop, or any MCP client) **drive the
-running editor**: draw with real tools, edit the artwork already on the canvas,
-read scene state back, and render PNGs so the model can see its own work.
-
-Unlike generate-only servers that write an SVG file and hand it over, this one
-gives the agent a full observe-and-act loop on a live canvas — and the human
-watches every operation land, with each step one undo away.
-
-**Docs:** [rayzia.com/mcp](https://rayzia.com/mcp/) · **Editor:** [rayzia.com/vector](https://rayzia.com/vector/)
+Lets an MCP client (Claude Desktop, Claude Code, any) drive the **running** editor:
+discover the tool catalog, read scene state, run semantic verbs, draw, export SVG.
+It talks to the editor's existing SVL layer (`public/engine/parts/tools/72-AICommandLayer.js`)
+through the host facade — **no engine edits, zero npm dependencies** (Node ≥16 built-ins only).
 
 ```
-MCP client ──stdio JSON-RPC──▶ server.mjs ──SSE /events──▶ browser bridge
+MCP client ──stdio JSON-RPC──▶ server.mjs ──SSE /events──▶ bridge.js (browser)
                                     ▲                            │
                                     └──────── POST /reply ───────┘
-browser bridge ──▶ editor host facade ──▶ engine (runs in a worker)
+bridge.js ──▶ window.__skiavgW2.host ──▶ worker SVL ──▶ engine
 ```
 
-Zero npm dependencies — Node ≥16 built-ins only. The HTTP bridge binds to
-`127.0.0.1` and every operation carries a per-browser capability token.
+## Run it — the in-app way (recommended)
 
-## Quickstart — the in-app way (recommended)
+The editor has this bridge **built in**: open the AI column (top right), switch its title to
+**MCP Live**, press **Copy setup** (one setup for every agent: it embeds this server's code, a
+capability token and the port) and paste it into your agent (Claude Code, Codex, Cursor, Gemini CLI,
+VS Code or any MCP client). It saves the server and registers it the way its client does. Then press
+**Connect** in the same column. The column shows your agent by the name its MCP client gives (server 0.3.1+).
 
-The editor has the browser side built in:
+## Run it (dev spike, console paste)
 
-1. Open the editor at [rayzia.com/vector](https://rayzia.com/vector/).
-2. Open the **AI Assistant** panel → settings (gear) → **Claude Code (local)**.
-3. **Copy the SKILL.md** the pane generates — it embeds this server's code, your
-   browser's capability token and the bridge port. Give it to Claude Code; it
-   saves the server file and registers it as an MCP server:
-
-   ```bash
-   claude mcp add rayzia \
-     --env AI_MCP_PORT=<port> --env AI_MCP_TOKEN=<token> \
-     -- node /absolute/path/to/rayzia-mcp-server.mjs
-   ```
-
-4. Click **Connect**. The status dot turns green. Type in Claude Code directly,
-   or chat from the panel by telling Claude Code to "listen for Rayzia panel prompts".
-
-## Quickstart — any MCP client
-
-1. Run the editor in a browser and connect the bridge (in-app **Connect** as
-   above, or paste [`bridge.js`](bridge.js) into the editor's DevTools console).
-2. Point your MCP client at the server over stdio:
+1. **Start the editor** (`npm run dev`) and open it in a browser.
+2. **Connect the bridge.** Paste the whole of [`bridge.js`](bridge.js) into the editor's
+   DevTools console. (Or add `<script src="/bridge.js"></script>` to `index.html`
+   after copying it under `public/`, for auto-connect. Override with
+   `window.__AI_MCP_URL = 'http://127.0.0.1:8765'` / `window.__AI_MCP_TOKEN` before it loads.)
+   You should see `[ai-mcp bridge] connected …`.
+3. **Point your MCP client** at the server. Example `.mcp.json` / Claude Desktop config:
 
    ```json
    {
      "mcpServers": {
-       "rayzia": {
+       "svgeditor": {
          "command": "node",
-         "args": ["/absolute/path/to/server.mjs"],
-         "env": { "AI_MCP_PORT": "8765", "AI_MCP_TOKEN": "<token>" }
+         "args": ["server.mjs"],
+         "env": { "AI_MCP_PORT": "8765", "AI_MCP_TOKEN": "<the same as window.__AI_MCP_TOKEN>", "AI_MCP_DEV": "1" }
        }
      }
    }
    ```
 
-Diagnostics go to **stderr** (stdout is the JSON-RPC channel). Default bridge
-port is `8765`, override with `AI_MCP_PORT`.
+   (Use an absolute path to `server.mjs` if the client's cwd isn't the repo root.)
 
-## Tools
+The server prints diagnostics to **stderr** (stdout is the JSON-RPC channel). The default
+bridge port is `8765`, override with `AI_MCP_PORT`.
+
+## Tools exposed
 
 | Tool | Purpose |
 |---|---|
-| `get_catalog` | Discover everything the editor exposes: semantic verbs with param schemas, 533 raw commands, 69 effects, 57 tools. Call it first. |
-| `get_state` | Read the scene: selection, all objects (recursed into groups) with ids, bounding boxes and paints, plus active tool, document size and view. |
-| `run_verb` | High-level verbs: shapes, text (area / on-path / vertical / per-character), gradients, blends, warps, ~200 live path effects, filters, lock/hide, asset library, batch. One undo step each. |
-| `draw` | Draw with a real tool via synthetic input: Pen paths or freehand strokes, with modifier keys for shape-builder punches and mesh edits. |
-| `run_command` | Escape hatch: any raw engine command by name. File/document ops are deny-listed at the engine boundary. |
-| `get_svg` | Export the current document as a round-trip-safe SVG string. |
-| `get_render` | Render the canvas to a PNG (MCP image block) so the model can see its work. |
-| `wait_for_prompt` | Long-poll for the next prompt the user types in the editor's AI Assistant panel. |
-| `reply_to_user` | Post a short assistant reply back into that panel. |
+| `get_design_rules` | START HERE FOR ANY DESIGN (0.4.0+): how Rayzia's design method runs with your model as the brain: its steps, the shape of each answer, the rules. Free. |
+| `design_step` | Rayzia's design method, the AI Agent's own route (the idea, the art, the layout with the design skills it picks, the page built live by the agent's hand, every object named, the check and its fixes), one task at a time: `{start: {brief, w, h, lang}}`, then `{job, answer}` for each task, `{job}` to wait while the editor works. The design text a task carries is for that job only. Free. |
+| `build_design` | A page you wrote yourself as HTML, built by the same steps from the build on. Free. |
+| `get_catalog` | Discover verbs (with param schemas), all 533 commands (typed where declared), 69 effects, tools. Call first. |
+| `get_state` | Selection + all objects (recursed) with ids/bboxes/paint, active tool, doc size, view. |
+| `run_verb` | High-level verb: `createShape`, `applyBlend`, `addGradient`, `transformEffect`, `applyEnvelopeWarp`, `applyEffect`, `setPaint`, `group`, `select`. One undo each. |
+| `search_assets` | The Rayzia stock (graphics, icons, photos, templates) with the library panel's search and order. Small rows, no artwork; a failed catalogue is an error, never an empty result. |
+| `preview_assets` | One contact-sheet PNG of up to 36 stock items (an MCP image block). |
+| `place_asset` | Place one stock item at a box through the panel's own prepare path: one undo, returns its id, box and painted bounds. A premium item needs Pro or the trial. |
+| `draw` | Synthetic input: `drawPath` (Pen) / `freehand` (Pencil/Calligraphy). |
+| `run_command` | Escape hatch: any raw engine command by name + positional args (deny-listed file/doc ops excluded; prefix-routed `Selector.*`/`Zoom.*` included). |
+| `get_svg` | Export current document as an SVG string. |
+| `get_render` | PNG of the canvas as a real MCP image block (fits page first) — lets the model SEE its work. |
+| `get_agent_run` | The in-app AI Agent's job now. A job that ran out of credits part way is PAUSED: its run id, the step, need, balance, the top-up link and what to tell the person (owner 11-13). |
+| `resume_agent_run` | Go on with that job from the step it stopped at, after the person topped up; that step is charged once. Refused with `no_credits`, the link and the same run while the balance is still short. |
+| `stop_agent_run` | End the paused job; what it made stays. |
 
-## Security
+## Security (protocol 2, 11-12 audit C1)
 
-- The server binds to `127.0.0.1` only, and rejects requests whose `Host`
-  header is not loopback (closes the DNS-rebinding drive path).
-- Every operation carries a capability token (`AI_MCP_TOKEN`) generated once per
-  browser; the editor bridge rejects ops with a mismatched token, so a rogue
-  local process squatting the port cannot drive the canvas.
-- File and document operations (save / open / new / import) are deny-listed at
-  the engine boundary.
-- Connecting is opt-in from the editor's side. The panel `/prompt` inbox is
-  token-authenticated too, so a local web page cannot inject prompts.
-
-Do not expose the bridge port beyond localhost.
+- `AI_MCP_TOKEN` is **required**: without it every HTTP request gets 503. Every route
+  (`/status`, `/run`, `/events`, `/reply`, `/prompt`, `/`) needs it. Your agent and curl send the
+  token itself (`x-ai-mcp-token`); the editor sends only `sha256("rayzia-editor-key:" + token)`
+  (`x-rz-editor-key`, or `?k=` on `/events` and `/status`). The editor key cannot drive `/run`.
+- Origin allow-list, no `*`: `https://rayzia.com`, `https://www.rayzia.com`,
+  `https://rayzia-editor.pages.dev` and its subdomains. `http://localhost:*` / `http://127.0.0.1:*`
+  only with `AI_MCP_DEV=1` (a dev server); more with `AI_MCP_ORIGINS="https://a,https://b"`.
+  Any other Origin gets 403 and no CORS header. A Host that is not localhost / 127.0.0.1 gets 403.
+- Ops on `/events` carry `sv` (2) and `proof = HMAC-SHA256(callerToken, "rayzia-op:" + reqId)`,
+  never the token; the editor checks the proof. `/status` reports `security` and `version`; the
+  editor (`src/ai/cc-bridge.js` `MIN_SERVER_SECURITY`) refuses an older server and tells the person
+  to update.
+- The in-app SKILL.md embeds the token automatically. Console bridges (`bridge.js`,
+  `public/ai-bridge.js`) need `window.__AI_MCP_TOKEN` set.
+- **Changing `server.mjs` here means pushing the same file to the public repo
+  (`RayziaOfficial/rayzia-mcp`, `server.mjs` at its root)**: the editor's update line downloads it
+  from `https://raw.githubusercontent.com/RayziaOfficial/rayzia-mcp/main/server.mjs`.
 
 ## Self-test
 
-`_selftest.mjs` spawns the server, waits for a browser bridge, then drives the
-full round-trip (initialize → tools/list → get_catalog → createShape →
-addGradient → get_state → get_svg):
+`_selftest.mjs` spawns the server, waits for a browser bridge, and drives the full
+round-trip (initialize → tools/list → get_catalog → createShape → addGradient →
+get_state → get_svg). Run it, then paste `bridge.js` (with the matching port) into the
+editor console:
 
 ```bash
 AI_MCP_PORT=8791 node _selftest.mjs
@@ -103,6 +105,10 @@ AI_MCP_PORT=8791 node _selftest.mjs
 
 Expect `SELFTEST PASS`.
 
-## License
+## ⚠ Security (P0 is localhost-only)
 
-MIT © 2026 Rayzia
+The bridge port has **no auth**, and the worker's message handlers have **no origin
+check** — exposing this beyond localhost hands arbitrary command dispatch to anything
+that can reach the socket. Before any real deployment: add a per-session capability
+token, a **worker-side** command allowlist (not just the adapter-side deny-list), and
+suppress AI-issued mutations from the user's session-recorder tape. See the design doc.
