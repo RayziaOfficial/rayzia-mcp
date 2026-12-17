@@ -1,6 +1,6 @@
 {
   "name": "rayzia-mcp",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "MCP server that drives the Rayzia online SVG editor: draw with real tools, edit live artwork, read state, render PNGs.",
   "type": "module",
   "bin": { "rayzia-mcp": "./server.mjs" },
