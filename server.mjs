@@ -39,7 +39,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 
 const SECURITY_VERSION = 2;         // the editor (src/ai/cc-bridge.js MIN_SERVER_SECURITY) refuses less
-const SERVER_VERSION = '0.4.0';
+const SERVER_VERSION = '0.4.1';
 const PORT = parseInt(process.env.AI_MCP_PORT || '8765', 10);
 // The secret: the editor generates it (Agent Connect, Copy setup) and puts it in the setup the person pastes into
 // their agent, which starts this server with it. No token = the HTTP side refuses every request.
@@ -77,7 +77,7 @@ function sendOp(op, timeoutMs, callerToken) {
   /* cutout waits for the model in the page (src/ai/svl-photo-verbs.js): a minute or more the first time, so run_verb cutout gets the cutout tool's own budget */
   const ms = timeoutMs || (op.kind === 'verb' && op.verb === 'cutout' ? 900000 : (op.kind === 'draw' || op.kind === 'render') ? 60000 : 30000);
   return new Promise((resolve) => {
-    if (!callerToken || !same(callerToken, TOKEN)) { resolve({ error: 'bad token: AI_MCP_TOKEN is missing or does not match. Copy the setup again from Rayzia (Agent Connect) and update the MCP config' }); return; }
+    if (!callerToken || !same(callerToken, TOKEN)) { resolve({ error: 'bad token: AI_MCP_TOKEN is missing or does not match. Copy the setup again from Rayzia (MCP Live) and update the MCP config' }); return; }
     if (!sseClient) { resolve({ error: 'bridge not connected — in the editor: AI panel → settings → Claude Code → Connect' }); return; }
     const reqId = 'op' + (++seq) + '.' + crypto.randomBytes(6).toString('hex');
     const timer = setTimeout(() => { pending.delete(reqId); resolve({ error: 'bridge timeout' }); }, ms);
@@ -144,20 +144,20 @@ http.createServer((req, res) => {
   const u = new URL(req.url || '/', 'http://127.0.0.1');
   const url = u.pathname;
   const json = (code, obj) => { res.writeHead(code, { ...CORS, 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
-  if (!TOKEN) { json(503, { error: 'AI_MCP_TOKEN is not set: copy the setup again from Rayzia (Agent Connect) and register the server with it', security: SECURITY_VERSION }); return; }
+  if (!TOKEN) { json(503, { error: 'AI_MCP_TOKEN is not set: copy the setup again from Rayzia (MCP Live) and register the server with it', security: SECURITY_VERSION }); return; }
   // who is asking: the caller with the token itself (your agent, curl), or the editor with the key derived from it
   const clientTok = req.headers['x-ai-mcp-token'] || '';
   const isClient = same(clientTok, TOKEN);
   const isEditor = same(req.headers['x-rz-editor-key'] || u.searchParams.get('k') || '', EDITOR_KEY);
-  const refuse = () => json(401, { error: 'bad key: this helper was set up with a different private key. Copy the setup again from Rayzia (Agent Connect)', security: SECURITY_VERSION });
+  const refuse = () => json(401, { error: 'bad key: this helper was set up with a different private key. Copy the setup again from Rayzia (MCP Live)', security: SECURITY_VERSION });
   if (url === '/events') {
     if (!isEditor) { refuse(); return; }
     res.writeHead(200, { ...CORS, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     res.write('retry: 2000\n\n');
     sseClient = res; log('bridge connected');
-    mpState.at = 0; mpWatchBridge();
+    mpState.at = 0; appState = { app: null, at: 0 }; mpWatchBridge();
     const ka = setInterval(() => { try { res.write(': keepalive\n\n'); } catch {} }, 20000);
-    req.on('close', () => { clearInterval(ka); if (sseClient === res) { sseClient = null; mpState = { on: false, at: Date.now() }; if (mpListed) send({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }); } log('bridge disconnected'); });
+    req.on('close', () => { clearInterval(ka); if (sseClient === res) { sseClient = null; mpState = { on: false, at: Date.now() }; const hadApp = appState.app; appState = { app: null, at: Date.now() }; if (mpListed || (appListed && appListed !== 'any') || hadApp === 'floorplan') send({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }); } log('bridge disconnected'); });
     return;
   }
   if (url === '/reply' && req.method === 'POST') {
@@ -269,9 +269,14 @@ const TOOLS = [
     op: (a) => ({ kind: 'verb', verb: 'buildDesign', args: a || {} }) },
   /* THE DESIGN CHECK (owner 11-29, "As server checks"): the page is read in the editor tab and judged on Rayzia's server
      (src/ai/designCheckVerb.js, functions/api/design-check.js); the answer is short fixes. Free */
-  { name: 'check_design', description: 'CHECK YOUR DESIGN: call it after you lay out the page and before you finish, fix what it says, then call it again until it passes. Rayzia reads the page (text sizes, positions, fonts, colours and what each text sits on) and answers fixes worst first, each { where: an object id or "page", fix: one short sentence }, with pass or fail for type, space, colour and words, and said: the kind of piece it checked against (a guess when kind is left out). kind: card, poster, social, menu, certificate, promo, coupon, invitation or general. lang: th or en (default: the language of the page). Free: no credits.', compact: true, timeoutMs: 60000,
-    inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['card', 'poster', 'social', 'menu', 'certificate', 'promo', 'coupon', 'invitation', 'general'] }, lang: { type: 'string', enum: ['th', 'en'] } } },
+  { name: 'check_design', description: 'CHECK YOUR DESIGN: call it after you lay out the page and before you finish, fix what it says, then call it again until it passes. Rayzia reads the page (text sizes, positions, fonts, colours and what each text sits on) and answers fixes worst first, each { where: an object id or "page", fix: one short sentence }, with pass or fail for type, space, colour and words, and said: the kind of piece it checked against (a guess when kind is left out). kind: card, poster, social, menu, certificate, promo, coupon, invitation or general. lang: th or en (default: the language of the page). A fix you decide not to make: name it in left, [{ check: the fix\'s check, why: your reason in the person\'s language, one short line }], and the person\'s column says what you kept and why instead of "to fix" (a fix you neither make nor name still reads "to fix", beside a reply that says the job is ready). Free: no credits.', compact: true, timeoutMs: 60000,
+    inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['card', 'poster', 'social', 'menu', 'certificate', 'promo', 'coupon', 'invitation', 'general'] }, lang: { type: 'string', enum: ['th', 'en'] }, left: { type: 'array', description: 'the fixes you keep on purpose, each { check, why }', items: { type: 'object', properties: { check: { type: 'string' }, why: { type: 'string' } }, required: ['check', 'why'] } } } },
     op: (a) => ({ kind: 'verb', verb: 'checkDesign', args: a || {} }) },
+  /* THE PLAN CHECK (owner 11-30, the floor plan app /floorplan/): the plan is checked on Rayzia's server (server/lib/planCheck.js,
+     functions/api/plan-check.js); the answer is short fixes. Free */
+  { name: 'check_plan', description: 'CHECK THE FLOOR PLAN (the floor plan app, /floorplan/): call it after you change walls, doors or furniture, fix what it says, then call it again. Rayzia reads the plan and answers fixes worst first, each { where: a role id, fix: one short sentence, kind }: a door that opens onto furniture, a corridor under 90 cm, a room with no door, a bedroom with no window, a wall end that joins nothing. plan: a plan id or name (default the plan on screen). lang: th or en. Free: no AI credits.', compact: true, timeoutMs: 60000,
+    inputSchema: { type: 'object', properties: { plan: { type: 'string' }, lang: { type: 'string', enum: ['th', 'en'] } } },
+    op: (a) => ({ kind: 'verb', verb: 'fpCheckPlan', args: a || {} }) },
   // THE STOCK (owner 11-04: pick from our assets and arrange them instead of drawing). `compact`: an agent pays by the
   // token for these, so no pretty-print and no transport wrapper; a refusal or a failed load comes back as isError.
   { name: 'search_assets', description: 'Search the Rayzia stock: 18,099 graphics, 12,647 icons, 7,341 photos, 807 templates, with the same search and order as the library panel. Best match first: one word of the query is enough to be a row, so a plain sentence works, and rows that hit more words, or hit them in the name, come first; total counts every row with any word, so read from the top. The stock is indexed in English: a query in another language is translated first and searched_as says what was searched; if that fails, warning says so. Use this BEFORE drawing anything: pick existing items and arrange them. Rows are small (id, kind, name, style, w/h when known, pro:true on a premium item), no artwork. Omit kind to search all four. facets:true (with kind) lists its styles and categories. An empty result says so; a catalogue that failed to load is an error, never an empty result.', compact: true,
@@ -286,7 +291,7 @@ const TOOLS = [
   { name: 'wait_for_prompt', description: 'PANEL CHAT: block until the user types a prompt in the editor\'s AI Assistant panel (provider "Claude Code (local)"), then return it as {prompt}. Returns {prompt:null, timedOut:true} after ~timeoutSec — that is NORMAL, just call it again to keep listening. Loop: wait_for_prompt → do the work with the other tools → reply_to_user → wait_for_prompt. Stop when the prompt says stop/exit or the user tells you to.',
     inputSchema: { type: 'object', properties: { timeoutSec: { type: 'number', description: 'seconds to wait (default 25, cap 55 — stay under the MCP tool timeout)' }, withMarks: { type: 'boolean', description: 'a run from the Marks tab carries its marks as {marks}; false leaves them out (default true)' } } }, local: (a) => takePrompt(Math.min(55, +a.timeoutSec || 25) * 1000, a.withMarks) },
   { name: 'reply_to_user', description: 'PANEL CHAT: show a message in the editor\'s AI Assistant panel as the assistant reply. Answer every prompt you took with wait_for_prompt this way — keep it to 1-2 lines; the user is watching the canvas.',
-    inputSchema: { type: 'object', required: ['text'], properties: { text: { type: 'string' } } }, op: (a) => ({ kind: 'panelReply', text: String(a.text || '').slice(0, 8000) }) },
+    inputSchema: { type: 'object', required: ['text'], properties: { text: { type: 'string' }, name: { type: 'string', description: 'The name of the work for its file, as a person would title it, in their language: the brand, else the headline, else what the piece is ("Baan Doi Coffee post"). The file takes it only while it still has the name it was born with (Untitled), never over a name the person gave. Without it, the headline on the page names the work.' } } }, op: (a) => ({ kind: 'panelReply', text: String(a.text || '').slice(0, 8000), name: String(a.name || '').slice(0, 120) }) },
   /* AGENT MARKS: a person marks numbered areas on the canvas and writes a note on each; you work through them in order, only inside each area.
      Rayzia compares what each of your commands changed with the area and tells you and the person when you stepped outside. */
   /* THE STYLE PICKER (owner 11-11): the same list the person picks from in the AI Agent and on a mark (src/ai/styles.js) */
@@ -476,6 +481,23 @@ const TOOLS = [
   ].map(([name, verb, description, props, req]) => ({ name, mp: true, description: description + ' A run that makes no file costs nothing; a finished run is not refunded.', timeoutMs: 600000,
     inputSchema: { type: 'object', required: req, properties: props }, op: (a) => ({ kind: 'verb', verb, args: a || {} }) })),
 ];
+/* THE APP ON SCREEN (12-16, the floor plan app /floorplan/ on MCP Live): the page says which app it is (cc-bridge.js answers the
+   'app' op) and the list follows it. On the floor plan the editor's drawing tools are hidden (the plan is drawn with the fp verbs
+   through run_verb and build, and checked with check_plan); on another app check_plan is hidden. A call to a hidden tool is
+   refused with words that say what to use there. No page connected, or a page from before the 'app' op: every tool, as before. */
+const ED_ONLY = new Set(['draw', 'run_command', 'cutout', 'check_design', 'search_assets', 'preview_assets', 'place_asset', 'list_styles', 'make_pictures',
+  'place_creation', 'list_make_kinds', 'make_in_chat', 'apply_recipe', 'vectorize_picture', 'finalize_drafts', 'generate_icons', 'generate_logo',
+  'generate_stickers', 'generate_illustrations', 'generate_backgrounds', 'generate_frames', 'generate_brand_kit']);
+const FP_ONLY = new Set(['check_plan']);
+/* (12-16, MCP Cloud on the floor plan: these sit INSIDE the TOOLS block that cloud/mcp-cloud/scripts/gen-tools.mjs copies, so the
+   cloud filters its list with the same code, not a copy kept by hand) */
+/* why a tool is not in this app's list, or '' when it is */
+function offApp(t, app) {
+  if (!app) return '';
+  if (app === 'floorplan' && ED_ONLY.has(t.name)) return t.name + ' is the editor\'s tool and is not in the floor plan app (/floorplan/). There the plan is drawn in millimetres with the fp verbs: run_verb fpWallAdd, fpOpeningAdd, fpRoomSet, fpFurnitureAdd (or send them all with build), read with run_verb fpState, checked with check_plan. get_catalog {query: "fp"} lists every fp verb.';
+  if (app !== 'floorplan' && FP_ONLY.has(t.name)) return t.name + ' is the floor plan app\'s check (/floorplan/). This page is the ' + app + '; use check_design here.';
+  return '';
+}
 const TOOL_BY_NAME = Object.fromEntries(TOOLS.map((t) => [t.name, t]));
 
 /* MODEL PICKER ROUND 2 (reviewer 11-23): the `mp` tools are LISTED only while the connected page has RZ_FLAGS.modelPicker on.
@@ -496,11 +518,23 @@ let mpListed = null;      // what the last tools/list showed (null = nothing lis
 function mpWatchBridge() {
   /* the page just connected: ask once it has settled, and tell the client when the list changed */
   setTimeout(async () => {
+    const was = appListed;
+    /* (both questions at once: a page from before the app op never answers it, and the media switch must not wait for that) */
+    appAsk().then(() => { if (was != null && appKey() !== was) { send({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }); log('tools for the ' + (appState.app || 'unknown') + ' app'); } }).catch(() => {});
     await mpAsk();
     if (mpListed != null && mpState.on !== mpListed) { send({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }); log('media tools ' + (mpState.on ? 'shown' : 'hidden') + ' (the page model picker switch)'); }
   }, 1500);
 }
 
+let appState = { app: null, at: 0 }, appListed = null;   // appListed: the app the last tools/list was for ('any' = no app known)
+async function appAsk() {
+  if (!sseClient || !TOKEN) { appState = { app: null, at: Date.now() }; return null; }
+  const r = await sendOp({ kind: 'app', quiet: true }, 6000, TOKEN).catch(() => null);
+  appState = { app: r && typeof r.app === 'string' && r.app ? r.app : null, at: Date.now() };
+  return appState.app;
+}
+async function appNow() { if (sseClient && !appState.at) await appAsk(); return appState.app; }
+const appKey = () => appState.app || 'any';
 /* ── MCP JSON-RPC over stdio (newline-delimited) ────────────────────────────*/
 function send(msg) { process.stdout.write(JSON.stringify(msg) + '\n'); }
 function reply(id, result) { send({ jsonrpc: '2.0', id, result }); }
@@ -518,10 +552,12 @@ async function handle(msg) {
     reply(id, {});
   } else if (method === 'tools/list') {
     const mp = await mpNow(); mpListed = mp;
-    reply(id, { tools: TOOLS.filter((t) => !t.mp || mp).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
+    const app = await appNow(); appListed = appKey();
+    reply(id, { tools: TOOLS.filter((t) => (!t.mp || mp) && !offApp(t, app)).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
   } else if (method === 'tools/call') {
     const t = TOOL_BY_NAME[(params || {}).name];
     if (!t || (t.mp && !(await mpNow()))) { replyErr(id, -32602, 'unknown tool ' + (params || {}).name); return; }
+    { const why = offApp(t, await appNow()); if (why) { reply(id, { content: [{ type: 'text', text: JSON.stringify({ ok: false, code: 'not-in-this-app', app: appState.app, error: why }) }], isError: true }); return; } }
     if (t.local) {   // server-local tool (wait_for_prompt) — no bridge round-trip
       const r = await t.local(params.arguments || {});
       reply(id, { content: [{ type: 'text', text: JSON.stringify(r, null, 2) }], isError: false });
