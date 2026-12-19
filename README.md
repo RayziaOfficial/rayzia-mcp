@@ -8,7 +8,7 @@ Connect the agent you already use to the [Rayzia](https://rayzia.com) editor in 
 
 <a href="https://rayzia.com/editor/"><picture><source media="(prefers-color-scheme: light)" srcset="assets/btn-open-light.png"><img src="assets/btn-open-dark.png" width="168" alt="Open the editor"></picture></a> <a href="https://rayzia.com/mcp/live/"><picture><source media="(prefers-color-scheme: light)" srcset="assets/btn-how-light.png"><img src="assets/btn-how-dark.png" width="148" alt="How it works"></picture></a>
 
-<sub>MCP is part of Rayzia Pro and of its 14-day trial, which needs no credit card.</sub>
+<sub>MCP Live is part of Rayzia Pro and of its 14-day trial, which needs no credit card.</sub>
 
 <br>
 
@@ -24,7 +24,17 @@ Connect the agent you already use to the [Rayzia](https://rayzia.com) editor in 
 
 <br>
 
-## Set it up in a minute
+## Two ways to connect
+
+| | MCP Live | MCP Cloud |
+|---|---|---|
+| Status | **Ready to use** | Coming soon |
+| Where the editor runs | In the browser tab you have open | On our servers |
+| What you install | One small file, this repository | Nothing, your agent connects by a URL |
+| Good for | Watching your agent work and taking over | Agents that run with no tab open |
+| Read more | [MCP Live](https://rayzia.com/mcp/live/) | [MCP Cloud](https://rayzia.com/mcp/cloud/) |
+
+## Set up MCP Live in a minute
 
 1. Open the [editor](https://rayzia.com/editor/) and open the AI column.
 2. Switch the column to **MCP Live** and press **Copy setup**.
