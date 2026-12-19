@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.RayziaOfficial/rayzia-mcp",
+  "title": "Rayzia",
+  "description": "Drive the Rayzia vector editor live in your browser: draw, edit, build designs, export SVG.",
+  "websiteUrl": "https://rayzia.com/mcp/",
+  "repository": { "url": "https://github.com/RayziaOfficial/rayzia-mcp", "source": "github" },
+  "version": "0.4.1",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/RayziaOfficial/rayzia-mcp/releases/download/v0.4.1/rayzia-mcp.mcpb",
+      "fileSha256": "c74d2e1752f44cb200c66da592b38930b270bb97cac528c39bcd1b8660e68e97",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        { "name": "AI_MCP_TOKEN", "description": "The connection token your editor shows: AI column, MCP Live, set up by hand.", "isRequired": true, "isSecret": true },
+        { "name": "AI_MCP_PORT", "description": "The local port the editor connects to.", "default": "8765" }
+      ]
+    }
+  ]
+}

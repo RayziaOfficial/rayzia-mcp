@@ -1,114 +1,141 @@
-# ai-mcp — MCP adapter for the SVG editor (P0 spike)
+<div align="center">
 
-> **Public standalone repo: https://github.com/RayziaOfficial/rayzia-mcp** (docs page: https://rayzia.com/mcp/).
-> When `server.mjs` / `bridge.js` / `_selftest.mjs` change here, push the same change there
-> (the public copies differ only in path comments: `…` → repo root).
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/orbit-light.png"><img src="assets/orbit-dark.png" width="220" alt="Rayzia in the middle, with Claude Code, Cursor and other MCP agents around it"></picture>
 
-Lets an MCP client (Claude Desktop, Claude Code, any) drive the **running** editor:
-discover the tool catalog, read scene state, run semantic verbs, draw, export SVG.
-It talks to the editor's existing SVL layer (`public/engine/parts/tools/72-AICommandLayer.js`)
-through the host facade — **no engine edits, zero npm dependencies** (Node ≥16 built-ins only).
+# The design MCP server that drives a real SVG editor
 
-```
-MCP client ──stdio JSON-RPC──▶ server.mjs ──SSE /events──▶ bridge.js (browser)
-                                    ▲                            │
-                                    └──────── POST /reply ───────┘
-bridge.js ──▶ window.__skiavgW2.host ──▶ worker SVL ──▶ engine
-```
+Connect the agent you already use to the [Rayzia](https://rayzia.com) editor in your browser,<br>and watch it design on a live canvas with real tools. Everything it makes stays editable.
 
-## Run it — the in-app way (recommended)
+<a href="https://rayzia.com/editor/"><picture><source media="(prefers-color-scheme: light)" srcset="assets/btn-open-light.png"><img src="assets/btn-open-dark.png" width="168" alt="Open the editor"></picture></a> <a href="https://rayzia.com/mcp/live/"><picture><source media="(prefers-color-scheme: light)" srcset="assets/btn-how-light.png"><img src="assets/btn-how-dark.png" width="148" alt="How it works"></picture></a>
 
-The editor has this bridge **built in**: open the AI column (top right), switch its title to
-**MCP Live**, press **Copy setup** (one setup for every agent: it embeds this server's code, a
-capability token and the port) and paste it into your agent (Claude Code, Codex, Cursor, Gemini CLI,
-VS Code or any MCP client). It saves the server and registers it the way its client does. Then press
-**Connect** in the same column. The column shows your agent by the name its MCP client gives (server 0.3.1+).
+<sub>MCP is part of Rayzia Pro and of its 14-day trial, which needs no credit card.</sub>
 
-## Run it (dev spike, console paste)
+<br>
 
-1. **Start the editor** (`npm run dev`) and open it in a browser.
-2. **Connect the bridge.** Paste the whole of [`bridge.js`](bridge.js) into the editor's
-   DevTools console. (Or add `<script src="/bridge.js"></script>` to `index.html`
-   after copying it under `public/`, for auto-connect. Override with
-   `window.__AI_MCP_URL = 'http://127.0.0.1:8765'` / `window.__AI_MCP_TOKEN` before it loads.)
-   You should see `[ai-mcp bridge] connected …`.
-3. **Point your MCP client** at the server. Example `.mcp.json` / Claude Desktop config:
+<img src="assets/mcp-live-poster.gif" width="840" alt="Claude Code makes a concert poster in the Rayzia editor: the headline, the tree and the guitar land on the page one by one">
 
-   ```json
-   {
-     "mcpServers": {
-       "svgeditor": {
-         "command": "node",
-         "args": ["server.mjs"],
-         "env": { "AI_MCP_PORT": "8765", "AI_MCP_TOKEN": "<the same as window.__AI_MCP_TOKEN>", "AI_MCP_DEV": "1" }
-       }
-     }
-   }
-   ```
+<sub>One prompt in Claude Code, one poster in the editor. A real take, sped up.</sub>
 
-   (Use an absolute path to `server.mjs` if the client's cwd isn't the repo root.)
+<br><br>
 
-The server prints diagnostics to **stderr** (stdout is the JSON-RPC channel). The default
-bridge port is `8765`, override with `AI_MCP_PORT`.
+<picture><source media="(prefers-color-scheme: light)" srcset="assets/feature1-light.png"><img src="assets/feature1-dark.png" width="274" alt="Real tools, not a file: it draws with the Pen, type, gradients and effects of the editor you have open"></picture> <picture><source media="(prefers-color-scheme: light)" srcset="assets/feature2-light.png"><img src="assets/feature2-dark.png" width="274" alt="You stay in charge: watch each step land, take over, change it or undo it"></picture> <picture><source media="(prefers-color-scheme: light)" srcset="assets/feature3-light.png"><img src="assets/feature3-dark.png" width="274" alt="It looks at its work: it reads the page, renders it, sees what is wrong and fixes it"></picture>
 
-## Tools exposed
+</div>
 
-| Tool | Purpose |
-|---|---|
-| `get_design_rules` | START HERE FOR ANY DESIGN (0.4.0+): how Rayzia's design method runs with your model as the brain: its steps, the shape of each answer, the rules. Free. |
-| `design_step` | Rayzia's design method, the AI Agent's own route (the idea, the art, the layout with the design skills it picks, the page built live by the agent's hand, every object named, the check and its fixes), one task at a time: `{start: {brief, w, h, lang}}`, then `{job, answer}` for each task, `{job}` to wait while the editor works. The design text a task carries is for that job only. Free. |
-| `build_design` | A page you wrote yourself as HTML, built by the same steps from the build on. Free. |
-| `get_catalog` | Discover verbs (with param schemas), all 533 commands (typed where declared), 69 effects, tools. Call first. |
-| `get_state` | Selection + all objects (recursed) with ids/bboxes/paint, active tool, doc size, view. |
-| `run_verb` | High-level verb: `createShape`, `applyBlend`, `addGradient`, `transformEffect`, `applyEnvelopeWarp`, `applyEffect`, `setPaint`, `group`, `select`. One undo each. |
-| `search_assets` | The Rayzia stock (graphics, icons, photos, templates) with the library panel's search and order. Small rows, no artwork; a failed catalogue is an error, never an empty result. |
-| `preview_assets` | One contact-sheet PNG of up to 36 stock items (an MCP image block). |
-| `place_asset` | Place one stock item at a box through the panel's own prepare path: one undo, returns its id, box and painted bounds. A premium item needs Pro or the trial. |
-| `draw` | Synthetic input: `drawPath` (Pen) / `freehand` (Pencil/Calligraphy). |
-| `run_command` | Escape hatch: any raw engine command by name + positional args (deny-listed file/doc ops excluded; prefix-routed `Selector.*`/`Zoom.*` included). |
-| `get_svg` | Export current document as an SVG string. |
-| `get_render` | PNG of the canvas as a real MCP image block (fits page first) — lets the model SEE its work. |
-| `get_agent_run` | The in-app AI Agent's job now. A job that ran out of credits part way is PAUSED: its run id, the step, need, balance, the top-up link and what to tell the person (owner 11-13). |
-| `resume_agent_run` | Go on with that job from the step it stopped at, after the person topped up; that step is charged once. Refused with `no_credits`, the link and the same run while the balance is still short. |
-| `stop_agent_run` | End the paused job; what it made stays. |
+<br>
 
-## Security (protocol 2, 11-12 audit C1)
+## Set it up in a minute
 
-- `AI_MCP_TOKEN` is **required**: without it every HTTP request gets 503. Every route
-  (`/status`, `/run`, `/events`, `/reply`, `/prompt`, `/`) needs it. Your agent and curl send the
-  token itself (`x-ai-mcp-token`); the editor sends only `sha256("rayzia-editor-key:" + token)`
-  (`x-rz-editor-key`, or `?k=` on `/events` and `/status`). The editor key cannot drive `/run`.
-- Origin allow-list, no `*`: `https://rayzia.com`, `https://www.rayzia.com`,
-  `https://rayzia-editor.pages.dev` and its subdomains. `http://localhost:*` / `http://127.0.0.1:*`
-  only with `AI_MCP_DEV=1` (a dev server); more with `AI_MCP_ORIGINS="https://a,https://b"`.
-  Any other Origin gets 403 and no CORS header. A Host that is not localhost / 127.0.0.1 gets 403.
-- Ops on `/events` carry `sv` (2) and `proof = HMAC-SHA256(callerToken, "rayzia-op:" + reqId)`,
-  never the token; the editor checks the proof. `/status` reports `security` and `version`; the
-  editor (`src/ai/cc-bridge.js` `MIN_SERVER_SECURITY`) refuses an older server and tells the person
-  to update.
-- The in-app SKILL.md embeds the token automatically. Console bridges (`bridge.js`,
-  `public/ai-bridge.js`) need `window.__AI_MCP_TOKEN` set.
-- **Changing `server.mjs` here means pushing the same file to the public repo
-  (`RayziaOfficial/rayzia-mcp`, `server.mjs` at its root)**: the editor's update line downloads it
-  from `https://raw.githubusercontent.com/RayziaOfficial/rayzia-mcp/main/server.mjs`.
+1. Open the [editor](https://rayzia.com/editor/) and open the AI column.
+2. Switch the column to **MCP Live** and press **Copy setup**.
+3. Paste it into your agent. It saves the server and registers it for you. Restart the agent once.
+4. Press **Connect**, then ask for something:
 
-## Self-test
+> Make a poster for a garden concert called Songs Under the Shade Tree. Saturday 23 January, 4 pm. Free entry.
 
-`_selftest.mjs` spawns the server, waits for a browser bridge, and drives the full
-round-trip (initialize → tools/list → get_catalog → createShape → addGradient →
-get_state → get_svg). Run it, then paste `bridge.js` (with the matching port) into the
-editor console:
+Works with **Claude Code, Codex, Cursor, Gemini CLI, VS Code** and any MCP client that runs a local server.
+
+<details>
+<summary><b>Set it up by hand</b></summary>
+
+<br>
+
+Save [`server.mjs`](server.mjs). Your port and token are in the MCP Live column, under **Set it up by hand instead**.
+
+**Claude Code**
 
 ```bash
-AI_MCP_PORT=8791 node _selftest.mjs
+claude mcp add rayzia --env AI_MCP_PORT=8765 --env AI_MCP_TOKEN=<token> -- node /absolute/path/to/server.mjs
 ```
 
-Expect `SELFTEST PASS`.
+**Cursor** (`.cursor/mcp.json`), **Gemini CLI** (`~/.gemini/settings.json`)
 
-## ⚠ Security (P0 is localhost-only)
+```json
+{
+  "mcpServers": {
+    "rayzia": {
+      "command": "node",
+      "args": ["/absolute/path/to/server.mjs"],
+      "env": { "AI_MCP_PORT": "8765", "AI_MCP_TOKEN": "<token>" }
+    }
+  }
+}
+```
 
-The bridge port has **no auth**, and the worker's message handlers have **no origin
-check** — exposing this beyond localhost hands arbitrary command dispatch to anything
-that can reach the socket. Before any real deployment: add a per-session capability
-token, a **worker-side** command allowlist (not just the adapter-side deny-list), and
-suppress AI-issued mutations from the user's session-recorder tape. See the design doc.
+**VS Code** (`.vscode/mcp.json`)
+
+```json
+{
+  "servers": {
+    "rayzia": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/absolute/path/to/server.mjs"],
+      "env": { "AI_MCP_PORT": "8765", "AI_MCP_TOKEN": "<token>" }
+    }
+  }
+}
+```
+
+**Codex** (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.rayzia]
+command = "node"
+args = ["/absolute/path/to/server.mjs"]
+env = { AI_MCP_PORT = "8765", AI_MCP_TOKEN = "<token>" }
+```
+
+Node 16 or newer. One file, no npm packages.
+
+</details>
+
+<br>
+
+<div align="center">
+
+## What you can make
+
+Pick a job. Each page shows the piece being made in the real editor.
+
+  <a href="https://rayzia.com/make/business-card/"><picture><source media="(prefers-color-scheme: light)" srcset="assets/card-business-card-light.png"><img src="assets/card-business-card-dark.png" width="270" alt="Business card"></picture></a> <a href="https://rayzia.com/make/certificate/"><picture><source media="(prefers-color-scheme: light)" srcset="assets/card-certificate-light.png"><img src="assets/card-certificate-dark.png" width="270" alt="Certificate"></picture></a> <a href="https://rayzia.com/make/chart/"><picture><source media="(prefers-color-scheme: light)" srcset="assets/card-chart-light.png"><img src="assets/card-chart-dark.png" width="270" alt="Chart"></picture></a> <a href="https://rayzia.com/make/flowchart/"><picture><source media="(prefers-color-scheme: light)" srcset="assets/card-flowchart-light.png"><img src="assets/card-flowchart-dark.png" width="270" alt="Flowchart"></picture></a> <a href="https://rayzia.com/make/resume/"><picture><source media="(prefers-color-scheme: light)" srcset="assets/card-resume-light.png"><img src="assets/card-resume-dark.png" width="270" alt="Resume"></picture></a> <a href="https://rayzia.com/make/t-shirt/"><picture><source media="(prefers-color-scheme: light)" srcset="assets/card-t-shirt-light.png"><img src="assets/card-t-shirt-dark.png" width="270" alt="T-shirt design"></picture></a>
+
+</div>
+
+<br>
+
+## The tools
+
+105 tools in version 0.4.1. These are the ones to know first.
+
+| Tool | What it does |
+|---|---|
+| `get_catalog` | Everything the editor can do: verbs, commands and effects, with their parameters |
+| `get_state` | The page now: the selection, every object, its size and its colours |
+| `run_verb` `run_command` | Shapes, text, gradients, effects, warps and blends |
+| `draw` | Draw with the Pen or the Pencil |
+| `design_step` `build_design` `check_design` | Plan a design, build it and check it, step by step |
+| `search_assets` `place_asset` | Graphics, icons, photos and templates from the Rayzia stock |
+| `check_plan` | Check a floor plan after walls, doors or furniture change |
+| `get_render` `get_svg` | See the page as a picture, or read it as SVG |
+| `get_marks` | Work through the numbered areas you drew on the page |
+| `list_comments` `reply_comment` | Read and answer the comments on a design |
+
+## Safe by design
+
+- The server listens on `127.0.0.1` only, on your own computer.
+- A token is required. Without it every request is refused.
+- Only Rayzia's own pages may connect.
+- The editor checks a signed proof on every operation before it runs.
+
+<br>
+
+<div align="center">
+
+[![Rayzia MCP on Glama](https://glama.ai/mcp/servers/RayziaOfficial/rayzia-mcp/badges/score.svg)](https://glama.ai/mcp/servers/RayziaOfficial/rayzia-mcp)
+
+[rayzia.com](https://rayzia.com) · [MCP](https://rayzia.com/mcp/) · [Pricing](https://rayzia.com/pricing/) · [Report a bug](https://github.com/RayziaOfficial/rayzia-mcp/issues) · [MIT licence](LICENSE)
+
+  <a href="https://www.youtube.com/@RayziaOfficial"><picture><source media="(prefers-color-scheme: light)" srcset="assets/social-youtube-light.png"><img src="assets/social-youtube-dark.png" width="44" alt="YouTube"></picture></a> <a href="https://www.tiktok.com/@rayzia.official"><picture><source media="(prefers-color-scheme: light)" srcset="assets/social-tiktok-light.png"><img src="assets/social-tiktok-dark.png" width="44" alt="TikTok"></picture></a> <a href="https://x.com/RayziaOfficial"><picture><source media="(prefers-color-scheme: light)" srcset="assets/social-x-light.png"><img src="assets/social-x-dark.png" width="44" alt="X"></picture></a>
+
+</div>
